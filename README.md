@@ -35,7 +35,19 @@ service_tier = "fast"
 ## Use in this repo
 
 Claude picks up `CLAUDE.md` automatically. Just ask for spec-able work and it
-delegates to Codex via `$hybrid-codex`. Manual delegation:
+delegates to Codex via `$hybrid-codex` — model/effort args pass straight through:
+
+```text
+$hybrid-codex implement the /api/orders endpoint            # sol, high (defaults)
+$hybrid-codex --luna --effort medium refactor retry logic   # tuned per task
+$hybrid-codex --model gpt-5.5 --effort low map the auth flow
+```
+
+If you give no model/effort, Claude picks a sensible effort for the task type
+(high = features/unknown bugs, medium = mechanical work, low = exploration)
+and tells you what it chose. `--danger` is never auto-picked.
+
+Manual delegation:
 
 ```bash
 # single quotes matter: backticks inside double quotes would execute on YOUR shell

@@ -7,7 +7,9 @@ description: >-
   when there is concrete, spec-able hands-on work to delegate — feature build
   from a clear spec, mechanical refactor, bug fix, test writing, dependency
   bumps, or git landing. Do NOT invoke for pure design, tiny (<20 line) edits,
-  or credential/secret tasks — Claude does those directly.
+  or credential/secret tasks — Claude does those directly. Accepts arguments
+  that pass through to scripts/codex-run.sh: --sol/--luna/--terra or
+  --model <name>, --effort low|medium|high, --danger.
 ---
 
 # $hybrid-codex
@@ -15,6 +17,33 @@ description: >-
 **"Codex types, Claude thinks and verifies."** You (Claude) are the architect.
 Codex is the implementer. This skill is the contract for delegating hands-on
 work to Codex without burning tokens on ping-pong.
+
+## Invocation & arguments
+
+```text
+$hybrid-codex [--sol|--luna|--terra] [--model <name>] [--effort low|medium|high] [--danger] <task>
+```
+
+Arguments map 1:1 to `scripts/codex-run.sh` flags — pass them through verbatim.
+Examples of what the user may say and what you run:
+
+| User says | You run |
+|---|---|
+| `$hybrid-codex implement X` | `codex-run.sh 'ORDER…'` (defaults: sol, high) |
+| `$hybrid-codex --luna --effort medium refactor Y` | `codex-run.sh --luna --effort medium -f order.md` |
+| `$hybrid-codex --model gpt-5.5 fix Z` | `codex-run.sh -m gpt-5.5 -f order.md` |
+| `$hybrid-codex --danger update system hook` | `codex-run.sh --danger -f order.md` (confirm intent first) |
+
+**When the user gives no model/effort, choose for them** (and say what you chose):
+
+- `--effort high` (default) — new feature, bug with unknown cause, cross-file
+  refactor, anything whose Proof is a full test suite.
+- `--effort medium` — mechanical refactors, renames, test writing from a clear
+  spec, dependency bumps, CI/lint/type fixes.
+- `--effort low` — exploration/read-only mapping, one-file scripts, trivial
+  but delegable chores.
+- Model stays `--sol` unless the user asks otherwise; never auto-pick
+  `--danger` — that one is always an explicit human decision.
 
 ## When to use / when NOT to
 
