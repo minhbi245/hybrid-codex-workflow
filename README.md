@@ -57,15 +57,28 @@ scripts/codex-run.sh --sol --no-fast -f order.md          # force fast_mode off
 - **`--effort`** `low|medium|high` (validated; bad value fails before any call).
 - **fast_mode guard:** auto-on for `gpt-5.6-*`, auto-off otherwise; `--fast` / `--no-fast` to override.
 
-## Use in another project
+## Install (any project)
 
-Copy the four files into that project's root (keep the `.claude/skills/` path),
-or symlink them. The workflow travels with them.
+From the project root you want to equip:
 
-> **Merging, not replacing:** if the target project already has an `AGENTS.md`
-> or `CLAUDE.md`, **append** these sections to the existing files — don't
-> overwrite someone's instructions. `scripts/codex-run.sh` and the skill folder
-> are safe to copy as-is.
+```bash
+curl -fsSL https://raw.githubusercontent.com/minhbi245/hybrid-codex-workflow/main/install.sh | bash
+```
+
+Uninstall (from the same project root):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/minhbi245/hybrid-codex-workflow/main/install.sh | bash -s -- --uninstall
+```
+
+- **Merge-safe:** existing `AGENTS.md`/`CLAUDE.md` are never overwritten — the
+  workflow content is appended inside `<!-- >>> hybrid-codex:begin/end -->`
+  marker blocks, and uninstall strips exactly those blocks (your content stays;
+  files we fully created are removed).
+- **Idempotent:** re-running install updates the managed block and the owned
+  files (`scripts/codex-run.sh`, `.claude/skills/hybrid-codex/SKILL.md`) in place.
+- Manual alternative: copy the four files yourself (keep the `.claude/skills/`
+  path) or symlink them.
 
 ## Pinned invocation & sandbox
 
