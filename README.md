@@ -13,7 +13,7 @@ all git mechanics. Inspired by Peter Steinberger's [`codex-first`](https://githu
 | File | Role |
 |------|------|
 | `AGENTS.md` | Codex's operating manual — read by Codex when it runs in the repo. |
-| `.claude/skills/hybrid-codex/SKILL.md` | The `$hybrid-codex` skill — Claude's delegation contract. |
+| `.claude/skills/hybrid-codex/SKILL.md` | The `/hybrid-codex` skill — Claude's delegation contract. |
 | `CLAUDE.md` | Activates the hybrid mode as the project default for Claude. |
 | `scripts/codex-run.sh` | Single source of truth for the pinned `codex exec` invocation + anti-loop gate. |
 
@@ -35,17 +35,22 @@ service_tier = "fast"
 ## Use in this repo
 
 Claude picks up `CLAUDE.md` automatically. Just ask for spec-able work and it
-delegates to Codex via `$hybrid-codex` — model/effort args pass straight through:
+delegates to Codex via `/hybrid-codex` — model/effort args pass straight through:
 
 ```text
-$hybrid-codex implement the /api/orders endpoint            # sol, high (defaults)
-$hybrid-codex --luna --effort medium refactor retry logic   # tuned per task
-$hybrid-codex --model gpt-5.5 --effort low map the auth flow
+/hybrid-codex implement the /api/orders endpoint            # sol, high (defaults)
+/hybrid-codex --luna --effort medium refactor retry logic   # tuned per task
+/hybrid-codex --model gpt-5.5 --effort low map the auth flow
 ```
 
 If you give no model/effort, Claude picks a sensible effort for the task type
 (high = features/unknown bugs, medium = mechanical work, low = exploration)
 and tells you what it chose. `--danger` is never auto-picked.
+
+> Naming note: Claude Code invokes skills as `/name` (slash command) or
+> auto-activates them from the description — plain natural language works too.
+> The `$name` prefix you may see in Peter's originals is the **Codex-side**
+> skill convention; it does not apply inside Claude Code.
 
 Manual delegation:
 

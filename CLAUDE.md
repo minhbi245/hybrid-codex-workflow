@@ -2,7 +2,7 @@
 
 This project uses a **Codex-First hybrid workflow**. Read and follow it.
 
-## Default operating mode: $hybrid-codex
+## Default operating mode: /hybrid-codex
 
 - **You (Claude / Fable 5) are the architect.** You own design, architecture,
   spec-writing, review, and the final land decision.
@@ -16,7 +16,7 @@ This project uses a **Codex-First hybrid workflow**. Read and follow it.
 ## Rule of thumb
 
 If the work is concrete and spec-able and larger than a trivial edit → delegate
-to Codex with `$hybrid-codex`. If it's design, a <20-line change, or touches
+to Codex with `/hybrid-codex`. If it's design, a <20-line change, or touches
 secrets/credentials → do it yourself. Never delegate the review or the land
 decision.
 

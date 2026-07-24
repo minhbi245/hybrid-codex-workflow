@@ -12,7 +12,7 @@ description: >-
   --model <name>, --effort low|medium|high, --danger.
 ---
 
-# $hybrid-codex
+# /hybrid-codex
 
 **"Codex types, Claude thinks and verifies."** You (Claude) are the architect.
 Codex is the implementer. This skill is the contract for delegating hands-on
@@ -21,7 +21,7 @@ work to Codex without burning tokens on ping-pong.
 ## Invocation & arguments
 
 ```text
-$hybrid-codex [--sol|--luna|--terra] [--model <name>] [--effort low|medium|high] [--danger] <task>
+/hybrid-codex [--sol|--luna|--terra] [--model <name>] [--effort low|medium|high] [--danger] <task>
 ```
 
 Arguments map 1:1 to `scripts/codex-run.sh` flags — pass them through verbatim.
@@ -29,10 +29,10 @@ Examples of what the user may say and what you run:
 
 | User says | You run |
 |---|---|
-| `$hybrid-codex implement X` | `codex-run.sh 'ORDER…'` (defaults: sol, high) |
-| `$hybrid-codex --luna --effort medium refactor Y` | `codex-run.sh --luna --effort medium -f order.md` |
-| `$hybrid-codex --model gpt-5.5 fix Z` | `codex-run.sh -m gpt-5.5 -f order.md` |
-| `$hybrid-codex --danger update system hook` | `codex-run.sh --danger -f order.md` (confirm intent first) |
+| `/hybrid-codex implement X` | `codex-run.sh 'ORDER…'` (defaults: sol, high) |
+| `/hybrid-codex --luna --effort medium refactor Y` | `codex-run.sh --luna --effort medium -f order.md` |
+| `/hybrid-codex --model gpt-5.5 fix Z` | `codex-run.sh -m gpt-5.5 -f order.md` |
+| `/hybrid-codex --danger update system hook` | `codex-run.sh --danger -f order.md` (confirm intent first) |
 
 **When the user gives no model/effort, choose for them** (and say what you chose):
 
