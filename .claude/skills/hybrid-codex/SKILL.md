@@ -1,0 +1,129 @@
+---
+name: hybrid-codex
+description: >-
+  Codex-First hybrid workflow. Claude stays the architect (design, spec, review,
+  land decision); Codex (gpt-5.6-sol) does implementation, bug-fixing,
+  refactoring, git mechanics, and exploration via `scripts/codex-run.sh`. Invoke
+  when there is concrete, spec-able hands-on work to delegate — feature build
+  from a clear spec, mechanical refactor, bug fix, test writing, dependency
+  bumps, or git landing. Do NOT invoke for pure design, tiny (<20 line) edits,
+  or credential/secret tasks — Claude does those directly.
+---
+
+# $hybrid-codex
+
+**"Codex types, Claude thinks and verifies."** You (Claude) are the architect.
+Codex is the implementer. This skill is the contract for delegating hands-on
+work to Codex without burning tokens on ping-pong.
+
+## When to use / when NOT to
+
+Use it when the work is concrete and spec-able: implement-from-spec, refactor,
+bug fix, test writing, dep bumps, exploration, **all git mechanics**.
+
+Do it yourself (do NOT delegate): design/architecture/naming/UX, spec-writing,
+edits under ~20 lines, anything with secrets / 1Password / MCP session tools,
+releases with credentials, and the review + land decision (never delegated).
+
+## Hard gate — check BEFORE delegating (prevents loops & waste)
+
+1. **Is it spec-able right now?** If you can't fill all six work-order fields
+   (§ below), you're not done designing. Finish the spec first — don't hand
+   ambiguity to Codex.
+2. **Is it big enough?** < 20 lines / single trivial change → just do it.
+3. **Router guard.** `scripts/codex-run.sh` fails closed if `ANTHROPIC_BASE_URL`
+   is a local proxy. If it refuses, work directly — do not force unless you know
+   the session isn't self-routing.
+4. **Attempt budget: 1 run + 1 resume — mechanically enforced.** The wrapper
+   grants one resume token per fresh run; a second `--resume` exits 4. If Codex
+   fails Proof twice, STOP delegating: read its diagnosis, re-spec once, or take
+   it over yourself. Never re-fire the same prompt hoping for a different result.
+5. **One active delegation per repo.** `resume --last` is cwd-filtered: any
+   manual codex use or second delegation in the same repo between run and resume
+   silently resumes the *wrong session* (undetected poisoning, worse than a
+   failure). For parallelism, use git worktrees with `-C`/`-o` overrides.
+
+## The six-field work order (mandatory)
+
+Write the order to a temp file and pass it with `-f`. Every order MUST contain:
+
+1. **Goal** — one outcome.
+2. **Repo + key paths** — exact files/dirs.
+3. **Constraints** — patterns to follow, what not to break.
+4. **Non-goals** — nearby work to leave alone.
+5. **Proof** — the exact command(s) that must pass.
+6. **Output shape** — what the final message must report.
+
+Pair every hard prohibition with an escape hatch: "if gate X fails, STOP and
+report — don't work around it."
+
+## Delegation template
+
+```bash
+P=$(mktemp -t order.XXXXXX); cat >"$P" <<'EOF'
+GOAL: <the one outcome>
+REPO + PATHS: <repo root> | touch: <file a>, <file b>
+CONSTRAINTS: follow <pattern/file>; do not change <public contract>; YAGNI/KISS/DRY.
+NON-GOALS: do not touch <x>; no unrelated refactors/formatting/dep bumps.
+PROOF: run `<exact test/build/lint cmd>` — must pass; paste real output.
+OUTPUT: Status + Summary + Proof + Files + Concerns, per AGENTS.md §6.
+ESCAPE HATCHES: ambiguity → NEEDS_CONTEXT; design fork → STOP + recommend;
+  can't do for real → BLOCKED. Max 1 resume.
+EOF
+scripts/codex-run.sh -f "$P"        # add --resume for the one allowed follow-up
+```
+
+## Model & effort selection
+
+Default is `--sol --effort high` (fast_mode auto-on). Tune per task:
+
+- `scripts/codex-run.sh --luna --effort medium -f "$P"` — different 5.6 model, lighter effort
+- `scripts/codex-run.sh --terra -f "$P"`
+- `scripts/codex-run.sh -m gpt-5.5-<variant> -f "$P"` — raw passthrough for non-5.6
+
+**fast_mode guard:** auto-on for `gpt-5.6-*`, auto-off otherwise (it's a gpt-5.6
+feature). Force with `--fast` / `--no-fast`. Guidance: `--sol --effort high` for
+daily work, `--effort medium` for mechanical refactors, `--luna`/`--terra` only
+when you deliberately want that model's tradeoff. Model names other than `sol`
+are validated server-side at call time — a bad name wastes one round-trip.
+
+**Resume repeats flags:** `--resume` re-reads config defaults, so repeat your
+tuning flags (`--luna --effort medium --resume "..."`) or the follow-up silently
+reverts to sol/high. The wrapper forwards whatever you pass.
+
+## Sandbox policy
+
+Default is **workspace-write**: Codex writes only inside the repo, its git dir,
+and tmp; network on; `git commit` verified working; `$HOME` unreachable. No
+approval prompts. If Codex reports `BLOCKED` on a sandbox-denied path that the
+Goal genuinely needs, decide consciously and rerun with `--danger` (full
+bypass) — never start there.
+
+## Landing is a separate order
+
+Codex commits **locally only**. After your review passes, issue a second,
+explicit land order ("push branch X / open PR") — never bundle implement+land
+in one order, or the push happens before you've seen the diff.
+
+## After Codex returns — your job (never delegated)
+
+1. **Read the diff, not the prose.** Verify against the actual merged surface
+   (types, interfaces, naming), not Codex's summary.
+2. **Re-run Proof yourself** on anything risky.
+3. **Guard against drift:** check for uncommissioned commits, test-helper edits,
+   scope creep, fake data. Any of these → reject and re-spec.
+4. **You make the land decision.** Codex never lands on its own judgment.
+
+## Economics
+
+Move generation + exploration tokens to Codex. Spend your tokens only on the
+spec and the diff review. Don't re-read Codex's summaries line by line; don't
+ping-pong trivia. One clean order beats five clarifying rounds.
+
+## Pinned invocation (reference)
+
+`scripts/codex-run.sh` runs: `codex exec -s workspace-write` (+ network on,
+repo git dir writable) `-m gpt-5.6-sol -c model_reasoning_effort=high --enable
+fast_mode -C <repo> -o $TMPDIR/codex-last-<repo>.md`. Exit codes mirror the
+report: 0=DONE, 10=DONE_WITH_CONCERNS, 20=BLOCKED, 21=NEEDS_CONTEXT — branch on
+them instead of re-reading prose. See `AGENTS.md` for the Codex-side manual.

@@ -1,0 +1,115 @@
+# hybrid-codex-workflow
+
+A drop-in **Codex-First hybrid workflow** for Claude Code.
+
+> **Claude (Fable 5) thinks and verifies. Codex (`gpt-5.6-sol`) types.**
+
+Claude stays the architect — design, spec, review, land decision. Codex does the
+typing — implementation, bug fixing, refactoring, test writing, exploration, and
+all git mechanics. Inspired by Peter Steinberger's [`codex-first`](https://github.com/steipete/agent-scripts/blob/main/skills/codex-first/SKILL.md) skill.
+
+## What's in here
+
+| File | Role |
+|------|------|
+| `AGENTS.md` | Codex's operating manual — read by Codex when it runs in the repo. |
+| `.claude/skills/hybrid-codex/SKILL.md` | The `$hybrid-codex` skill — Claude's delegation contract. |
+| `CLAUDE.md` | Activates the hybrid mode as the project default for Claude. |
+| `scripts/codex-run.sh` | Single source of truth for the pinned `codex exec` invocation + anti-loop gate. |
+
+## Requirements
+
+- `codex` CLI ≥ 0.145.0, logged in, with `gpt-5.6-sol` available.
+- Claude Code CLI.
+
+Pinning the model in `~/.codex/config.toml` is **optional** — the wrapper passes
+`-m`/effort explicitly on every call, so it works with any config:
+
+```toml
+# optional convenience defaults
+model = "gpt-5.6-sol"
+model_reasoning_effort = "high"
+service_tier = "fast"
+```
+
+## Use in this repo
+
+Claude picks up `CLAUDE.md` automatically. Just ask for spec-able work and it
+delegates to Codex via `$hybrid-codex`. Manual delegation:
+
+```bash
+# single quotes matter: backticks inside double quotes would execute on YOUR shell
+scripts/codex-run.sh 'GOAL: ...  PROOF: run `npm test`  OUTPUT: Status+Proof+Files'
+scripts/codex-run.sh -f work-order.md      # richer six-field order from a file
+scripts/codex-run.sh --resume "address the failing edge case"   # the ONE allowed follow-up
+```
+
+Model / effort selection (default `--sol --effort high`, fast_mode auto-on):
+
+```bash
+scripts/codex-run.sh --luna --effort medium -f order.md   # gpt-5.6-luna, medium effort
+scripts/codex-run.sh --terra -f order.md                  # gpt-5.6-terra
+scripts/codex-run.sh -m gpt-5.5-<variant> -f order.md     # raw passthrough (fast_mode auto-off)
+scripts/codex-run.sh --sol --no-fast -f order.md          # force fast_mode off
+```
+
+- **Aliases:** `--sol` / `--luna` / `--terra` → `gpt-5.6-{sol,luna,terra}`.
+- **`--effort`** `low|medium|high` (validated; bad value fails before any call).
+- **fast_mode guard:** auto-on for `gpt-5.6-*`, auto-off otherwise; `--fast` / `--no-fast` to override.
+
+## Use in another project
+
+Copy the four files into that project's root (keep the `.claude/skills/` path),
+or symlink them. The workflow travels with them.
+
+> **Merging, not replacing:** if the target project already has an `AGENTS.md`
+> or `CLAUDE.md`, **append** these sections to the existing files — don't
+> overwrite someone's instructions. `scripts/codex-run.sh` and the skill folder
+> are safe to copy as-is.
+
+## Pinned invocation & sandbox
+
+```bash
+codex exec \
+  -s workspace-write \                                      # writes: repo + tmp only
+  -c sandbox_workspace_write.network_access=true \          # installs/fetches work
+  -c 'sandbox_workspace_write.writable_roots=["<repo>/.git"]' \  # git commit works
+  -m gpt-5.6-sol \
+  -c model_reasoning_effort="high" \
+  --enable fast_mode \
+  -C <repo> \
+  -o "$TMPDIR/codex-last-<repo>.md" \
+  - < work-order.md
+```
+
+**Sandbox default is `workspace-write`**, not the full bypass: Codex gets no
+approval prompts either way, but its blast radius stays repo + tmp — `$HOME`,
+dotfiles, and `~/.ssh` are unreachable. Plain workspace-write denies
+`.git/index.lock`, so the repo's git dir is added to `writable_roots`
+(live-verified: `git commit` succeeds). When an order legitimately needs to
+write outside the repo, rerun with `--danger`
+(= `--dangerously-bypass-approvals-and-sandbox`; Peter's skill nicknames it
+`--yolo` — in codex-cli 0.145.0 that alias exists but is hidden/undocumented,
+so the canonical flag is pinned).
+
+The wrapper's exit code mirrors the report's `Status:` line:
+`0`=DONE, `10`=DONE_WITH_CONCERNS, `20`=BLOCKED, `21`=NEEDS_CONTEXT
+(`2`=usage, `3`=router guard, `4`=resume budget spent).
+
+## The hard gates (why this stays cheap)
+
+- Delegate only spec-able work larger than a trivial edit.
+- **1 run + 1 resume, mechanically enforced** — the wrapper grants one resume
+  token per fresh run; a second `--resume` exits 4. Two Proof failures = spec
+  problem → Claude re-specs or takes over, never blind retries.
+- Ambiguity / design fork / scope creep / sandbox denial → Codex STOPs and
+  reports; Claude decides.
+- Codex commits **locally only** — pushing/landing is a separate order issued
+  after Claude reviews the diff.
+- One active delegation per repo (`resume --last` is cwd-filtered; parallel
+  work goes in git worktrees via `-C`).
+- `codex-run.sh` refuses if the session is behind a local proxy (anti self-delegation).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
