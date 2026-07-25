@@ -10,6 +10,13 @@
 #   scripts/codex-run.sh -f work-order.md                 # prompt from a file
 #   echo "work order" | scripts/codex-run.sh              # prompt from stdin
 #   scripts/codex-run.sh --resume "follow-up"             # the ONE allowed follow-up
+#   scripts/codex-run.sh --session <id> "follow-up"       # resume a SPECIFIC session
+#
+# Session pinning:
+#   A fresh run records the session id codex printed, so --resume reattaches to that
+#   exact session instead of `resume --last` (which is filtered only by cwd and would
+#   silently follow any other codex run in this repo). --session/-S overrides the
+#   recorded id for parallel worktrees or watchdog recovery, and skips the budget.
 #
 # Model selection (daily-driver aliases + raw passthrough):
 #   --sol | --luna | --terra    # -> gpt-5.6-{sol,luna,terra}
@@ -36,6 +43,7 @@
 #   CODEX_EFFORT        (default: high)
 #   CODEX_REPO          (default: current dir)             working root for -C
 #   CODEX_OUT           (default: $TMPDIR/codex-last-<repo>.md)
+#   CODEX_RUNLOG        (default: $TMPDIR/codex-run-<repo>.log)  full run transcript
 #   HYBRID_CODEX_DANGER (default: unset)                    same as --danger
 #   HYBRID_CODEX_FORCE  (default: unset)                    bypass guard + resume budget
 set -euo pipefail
@@ -49,22 +57,27 @@ PROMPT_FILE=""
 PROMPT_TEXT=""
 FAST="auto"    # auto | on | off  — resolved by the fast_mode guard below
 DANGER="${HYBRID_CODEX_DANGER:-}"
+SESSION_ID=""  # set by --session to resume a specific session instead of the recorded one
 
 # --- parse args ---------------------------------------------------------------
+# A value flag given without its value must produce the documented usage error, not a
+# `set -u` unbound-variable crash with a different exit code.
+need_val() { [[ $# -ge 2 ]] || { echo "codex-run: '$1' needs a value (see --help)." >&2; exit 2; }; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --resume) RESUME=1; shift ;;
-    -f|--file) PROMPT_FILE="$2"; shift 2 ;;
-    -C|--cd)   REPO="$2"; shift 2 ;;
-    -m|--model) MODEL="$2"; shift 2 ;;
+    -S|--session) need_val "$@"; SESSION_ID="$2"; RESUME=1; shift 2 ;;
+    -f|--file) need_val "$@"; PROMPT_FILE="$2"; shift 2 ;;
+    -C|--cd)   need_val "$@"; REPO="$2"; shift 2 ;;
+    -m|--model) need_val "$@"; MODEL="$2"; shift 2 ;;
     --sol)   MODEL="gpt-5.6-sol";   shift ;;
     --luna)  MODEL="gpt-5.6-luna";  shift ;;
     --terra) MODEL="gpt-5.6-terra"; shift ;;
-    --effort) EFFORT="$2"; shift 2 ;;
+    --effort) need_val "$@"; EFFORT="$2"; shift 2 ;;
     --fast)    FAST="on";  shift ;;
     --no-fast) FAST="off"; shift ;;
     --danger)  DANGER=1; shift ;;
-    -o|--out)  OUT="$2"; shift 2 ;;
+    -o|--out)  need_val "$@"; OUT="$2"; shift 2 ;;
     -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     # Unknown flags are rejected: silently folding a typo'd flag (--effrot) into
     # the prompt would run the order with the wrong settings.
@@ -73,9 +86,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Per-repo default for the last-message file: parallel repos must not clobber
-# each other's reports.
-OUT="${OUT:-${TMPDIR:-/tmp}/codex-last-$(basename "$REPO").md}"
+# Per-repo defaults must be unique per repo PATH, not per directory name: two checkouts
+# named `app` running concurrently would otherwise share a report and a run log, and the
+# session id harvested from a shared log could be recorded against the wrong repo.
+REPO_KEY="$(printf '%s' "$REPO" | cksum | cut -d' ' -f1)"
+OUT="${OUT:-${TMPDIR:-/tmp}/codex-last-$(basename "$REPO")-$REPO_KEY.md}"
 
 # --- validate effort (fail-fast; avoid a wasted round-trip on a typo) ---------
 case "$EFFORT" in
@@ -97,28 +112,84 @@ fi
 # Heuristic for router setups: if this Claude session is itself served through a
 # LOCAL proxy, delegating to Codex may re-enter the same router. Fail closed
 # unless explicitly forced. (Loop *budget* is enforced separately, below.)
+url_host() {  # url_host <url> -> lowercased host, brackets kept for IPv6
+  local rest="${1#*://}" colons
+  rest="${rest%%/*}"
+  colons="${rest//[^:]/}"
+  if [[ "$rest" == \[* ]]; then
+    printf '%s' "${rest%%\]*}]" | tr '[:upper:]' '[:lower:]'    # [::1]:8080 -> [::1]
+  elif [[ "${#colons}" -ge 2 ]]; then
+    # Two or more colons and no brackets: a bare IPv6 literal. RFC 3986 requires
+    # brackets, so this URL is malformed — but a guard that must fail closed cannot
+    # hand a malformed loopback address a free pass, and the port cannot be split off
+    # unambiguously here, so keep the whole thing and let the patterns below match.
+    printf '%s' "$rest" | tr '[:upper:]' '[:lower:]'
+  else
+    printf '%s' "${rest%%:*}" | tr '[:upper:]' '[:lower:]'
+  fi
+}
 if [[ -z "${HYBRID_CODEX_FORCE:-}" && -n "${ANTHROPIC_BASE_URL:-}" ]]; then
-  host="$(printf '%s' "$ANTHROPIC_BASE_URL" | sed -E 's#^[a-zA-Z]+://([^/:]+).*#\1#' | tr '[:upper:]' '[:lower:]')"
+  host="$(url_host "$ANTHROPIC_BASE_URL")"
+  # Whole 127.0.0.0/8, not just 127.0.0.1; `.localhost` resolves to loopback per
+  # RFC 6761; bracketed and bare IPv6 loopback both appear in the wild.
   case "$host" in
-    localhost|127.0.0.1|::1|0.0.0.0)
+    localhost|*.localhost|127.*|0.0.0.0|::1|::1:*|'[::1]')
       echo "codex-run: refusing — ANTHROPIC_BASE_URL points at a local proxy ($host)." >&2
       echo "codex-run: work directly instead, or set HYBRID_CODEX_FORCE=1 to override." >&2
       exit 3 ;;
   esac
 fi
 
-# --- resume budget (mechanical: 1 run + 1 resume, then re-spec) -----------------
-# A fresh run grants exactly one resume token for this repo; --resume consumes it.
-# A second --resume is refused: two Proof failures mean the spec is wrong, not the
-# typing — Claude must re-spec or take over, never blind-retry.
-BUDGET_MARKER="${TMPDIR:-/tmp}/codex-resume-budget-$(printf '%s' "$REPO" | cksum | cut -d' ' -f1)"
-if [[ "$RESUME" -eq 1 && -z "${HYBRID_CODEX_FORCE:-}" ]]; then
-  if [[ -f "$BUDGET_MARKER" ]]; then
-    rm -f "$BUDGET_MARKER"   # consume the single token
+# --- delegation state (session id + resume budget) ------------------------------
+# Why a recorded session id instead of `resume --last`: --last is filtered only by
+# cwd, so ANY other codex run in this repo between the run and the resume — a manual
+# invocation, a second agent node on the same directory — silently becomes the thing
+# you resume. That failure is invisible and worse than an error. Pinning the id the
+# fresh run actually printed makes recovery deterministic.
+STATE="${TMPDIR:-/tmp}/codex-state-$REPO_KEY"
+RUNLOG="${CODEX_RUNLOG:-${TMPDIR:-/tmp}/codex-run-$(basename "$REPO")-$REPO_KEY.log}"
+
+state_get() { grep -m1 "^$1=" "$STATE" 2>/dev/null | cut -d= -f2- || true; }
+
+# The state file is read field-by-field, never sourced — an order hint must not be
+# able to execute anything.
+state_write() {  # state_write <session-id> <resume-available> <order-hint>
+  { printf 'SESSION_ID=%s\n' "$1"
+    printf 'RESUME_AVAILABLE=%s\n' "$2"
+    printf 'STARTED=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf 'ORDER_HINT=%s\n' "$3"
+  } > "$STATE"
+}
+
+if [[ "$RESUME" -eq 1 ]]; then
+  if [[ -n "$SESSION_ID" ]]; then
+    # An explicit id is a deliberate act (parallel worktrees, watchdog recovery):
+    # trust the caller and skip the per-repo budget, which cannot know about it.
+    echo "codex-run: resuming explicit session $SESSION_ID" >&2
   else
-    echo "codex-run: resume budget spent for $REPO (1 run + 1 resume max)." >&2
-    echo "codex-run: re-spec a fresh order or take the task over; HYBRID_CODEX_FORCE=1 overrides." >&2
-    exit 4
+    SESSION_ID="$(state_get SESSION_ID)"
+    if [[ -z "$SESSION_ID" ]]; then
+      echo "codex-run: no recorded session for $REPO — nothing to resume." >&2
+      echo "codex-run: pass --session <id> explicitly, or start a fresh run." >&2
+      exit 4
+    fi
+    # 1 run + 1 resume. Two Proof failures mean the spec is wrong, not the typing:
+    # Claude re-specs or takes over, never blind-retries.
+    if [[ "$(state_get RESUME_AVAILABLE)" != "1" && -z "${HYBRID_CODEX_FORCE:-}" ]]; then
+      echo "codex-run: resume budget spent for $REPO (1 run + 1 resume max)." >&2
+      echo "codex-run: re-spec a fresh order or take the task over; HYBRID_CODEX_FORCE=1 overrides." >&2
+      exit 4
+    fi
+    # Print what is being resumed: if a sibling session in this repo recorded the
+    # state, the mismatch is visible here instead of corrupting the run silently.
+    echo "codex-run: resuming session $SESSION_ID (started $(state_get STARTED))" >&2
+    echo "codex-run:   its order began: $(state_get ORDER_HINT)" >&2
+    # Consume the token in place so STARTED keeps pointing at the fresh run.
+    # temp+mv rather than `sed -i`: the in-place flag needs an empty arg on BSD and
+    # must not have one on GNU, and this script installs into projects on both.
+    state_tmp="$(mktemp)"
+    sed 's/^RESUME_AVAILABLE=1$/RESUME_AVAILABLE=0/' "$STATE" > "$state_tmp"
+    mv "$state_tmp" "$STATE"
   fi
 fi
 
@@ -170,17 +241,27 @@ else
 fi
 
 # --- invocation -----------------------------------------------------------------
+# Output is tee'd to a log so the session id line can be recovered afterwards, and
+# stderr is folded in because codex prints its header (session id included) there on
+# some paths. `|| rc=$?` keeps a non-zero codex exit from aborting the script under
+# `set -e`: the session id and the report still have to be harvested, and a crashed
+# run is exactly when a deterministic resume matters most.
 echo "codex-run: model=$MODEL effort=$EFFORT fast_mode=$FAST sandbox=$([[ -n "$DANGER" ]] && echo bypass || echo workspace-write)" >&2
+# Truncate the report first: if codex dies before writing one, a leftover report from
+# an earlier run would otherwise be parsed as this run's Status and turn a hard
+# failure into a reported success.
+: > "$OUT"
+rc=0
 if [[ "$RESUME" -eq 1 ]]; then
   # Tuning flags are forwarded on resume too: resume re-reads config.toml, so an
   # unflagged resume could silently revert model/effort. Repeat your flags.
-  ( cd "$REPO" && command codex exec resume --last \
+  ( cd "$REPO" && command codex exec resume "$SESSION_ID" \
       "${sandbox_resume[@]}" \
       -m "$MODEL" \
       -c model_reasoning_effort="$EFFORT" \
       ${fast_args[@]+"${fast_args[@]}"} \
       -o "$OUT" \
-      - < "$P" )
+      - < "$P" ) 2>&1 | tee "$RUNLOG" || rc=$?
 else
   command codex exec \
     "${sandbox_fresh[@]}" \
@@ -189,12 +270,33 @@ else
     ${fast_args[@]+"${fast_args[@]}"} \
     -C "$REPO" \
     -o "$OUT" \
-    - < "$P"
-  # Fresh run completed: grant the single resume token.
-  : > "$BUDGET_MARKER"
+    - < "$P" 2>&1 | tee "$RUNLOG" || rc=$?
+
+  # Record the session this run actually created, plus the single resume token.
+  # Verified on codex-cli 0.145.0: the header line reads `session id: <uuid>`.
+  sid="$(grep -m1 -E '^session id:' "$RUNLOG" 2>/dev/null | sed -E 's/^session id:[[:space:]]*//' | tr -d '[:space:]' || true)"
+  hint="$(grep -m1 -E '[^[:space:]]' "$P" | cut -c1-100 || true)"
+  if [[ -n "$sid" ]]; then
+    state_write "$sid" 1 "$hint"
+    echo "codex-run: session $sid recorded (resume with --resume, or --session $sid)" >&2
+  else
+    # No id means no deterministic resume. Say so rather than leaving a stale state
+    # file that a later --resume would follow into the wrong session.
+    rm -f "$STATE"
+    echo "codex-run: warning — no 'session id:' line in output; --resume unavailable." >&2
+  fi
 fi
 
-echo "codex-run: last message written to $OUT" >&2
+echo "codex-run: last message written to $OUT (run log: $RUNLOG)" >&2
+
+# A codex-level failure (crash, auth, bad model) is a failure even if a partial report
+# landed: codex's own exit code reflects codex, while the report's Status reflects the
+# task. Masking the former with the latter would turn an auth error into a reported
+# success via the no-Status fallback below.
+if [[ "$rc" -ne 0 ]]; then
+  echo "codex-run: codex exited $rc — treating as failure$([[ -s "$OUT" ]] && echo " (partial report kept at $OUT)")." >&2
+  exit "$rc"
+fi
 
 # --- status exit code (turns the report contract into a machine check) ----------
 status="$(grep -m1 -E '^Status:' "$OUT" 2>/dev/null | sed -E 's/^Status:[[:space:]]*//' | tr -d '[:space:]' || true)"

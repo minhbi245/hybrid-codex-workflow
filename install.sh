@@ -24,7 +24,7 @@ RAW_BASE="https://raw.githubusercontent.com/minhbi245/hybrid-codex-workflow/main
 SRC="${HYBRID_CODEX_SRC:-}"
 MARK_BEGIN='<!-- >>> hybrid-codex:begin (managed block — do not edit; reinstall updates it) -->'
 MARK_END='<!-- <<< hybrid-codex:end -->'
-OWNED=(scripts/codex-run.sh .claude/skills/hybrid-codex/SKILL.md)
+OWNED=(scripts/codex-run.sh scripts/codex-review.sh .claude/skills/hybrid-codex/SKILL.md)
 MERGED=(AGENTS.md CLAUDE.md)
 
 fetch() {  # fetch <repo-relative-path> -> stdout
@@ -58,8 +58,10 @@ install() {
   # owned files: create/overwrite wholesale
   mkdir -p scripts .claude/skills/hybrid-codex
   fetch scripts/codex-run.sh > scripts/codex-run.sh && chmod +x scripts/codex-run.sh
+  fetch scripts/codex-review.sh > scripts/codex-review.sh && chmod +x scripts/codex-review.sh
   fetch .claude/skills/hybrid-codex/SKILL.md > .claude/skills/hybrid-codex/SKILL.md
   echo "installed scripts/codex-run.sh"
+  echo "installed scripts/codex-review.sh"
   echo "installed .claude/skills/hybrid-codex/SKILL.md"
 
   # merged files: replace our managed block, leave everything else alone
