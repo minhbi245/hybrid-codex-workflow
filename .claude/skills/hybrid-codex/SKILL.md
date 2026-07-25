@@ -216,5 +216,7 @@ two checkouts sharing a directory name never share a report, log, or session rec
 The report is truncated before each invocation; if no session id is captured,
 the state is removed and the wrapper warns that `--resume` is unavailable. Exit
 codes mirror the report: 0=DONE, 10=DONE_WITH_CONCERNS, 20=BLOCKED,
-21=NEEDS_CONTEXT — branch on them instead of re-reading prose. See `AGENTS.md`
-for the Codex-side manual.
+21=NEEDS_CONTEXT, 11=no `Status:` line at all, 1=Codex itself failed — branch on
+them instead of re-reading prose. Treat 11 like a failed order, not a pass: it
+means the run never reported, so nothing about it has been verified. See
+`AGENTS.md` for the Codex-side manual.

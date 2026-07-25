@@ -38,6 +38,7 @@
 #
 # Exit codes (parsed from the report's `Status:` line):
 #   0=DONE  10=DONE_WITH_CONCERNS  20=BLOCKED  21=NEEDS_CONTEXT
+#   11=no Status line (contract violation)  1=codex itself failed
 #   2=bad usage  3=self-delegation guard  4=resume budget spent
 #
 # Env overrides:
@@ -221,23 +222,43 @@ fi
 fast_args=()
 [[ "$FAST" == "on" ]] && fast_args=(--enable fast_mode)
 
-# Default sandbox: workspace-write with network on and the repo's git dir
+# Default sandbox: workspace-write with network on and the repo's git dir(s)
 # writable (verified: `git commit` succeeds; plain workspace-write denies
-# .git/index.lock). Blast radius stays repo + tmp — no $HOME, no dotfiles.
+# index.lock — and with it `git add`, not just the commit). Blast radius stays
+# repo + tmp — no $HOME, no dotfiles.
 # --danger switches to the full bypass, which codex's own help says is meant
 # for externally sandboxed environments; use it only when an order must write
 # outside the repo. (Peter's skill nicknames the bypass "--yolo" — in codex-cli
 # 0.145.0 that alias exists but is hidden/undocumented, so we pin the canonical
 # flag.)
-GITDIR="$REPO/.git"
+# Resolve the git dir(s) rather than assuming "$REPO/.git". In a plain clone that
+# assumption holds, but in a LINKED WORKTREE `.git` is a file and the real dirs both
+# live under the main repo: the per-worktree dir (HEAD, index) and the common dir
+# (objects, refs, config). Both sit outside $REPO, so the old hardcoded path made
+# `git commit` fail under workspace-write in exactly the parallel-worktree setup the
+# skill recommends. Verified locally: --git-common-dir returns a RELATIVE path in a
+# plain clone and an absolute one from a worktree, hence the cd+pwd normalisation.
+gitdirs=()
+if wt_gitdir="$(cd "$REPO" && git rev-parse --absolute-git-dir 2>/dev/null)"; then
+  gitdirs+=("$wt_gitdir")
+  common_gitdir="$(cd "$REPO" && cd "$(git rev-parse --git-common-dir)" && pwd)"
+  # Identical in a plain clone; a second entry only appears for a real worktree.
+  [[ "$common_gitdir" != "$wt_gitdir" ]] && gitdirs+=("$common_gitdir")
+else
+  # Not a git repo, or git unavailable: keep the previous default so a non-git order
+  # still runs instead of dying on sandbox setup.
+  gitdirs=("$REPO/.git")
+fi
 if [[ -n "$DANGER" ]]; then
   sandbox_fresh=(--dangerously-bypass-approvals-and-sandbox)
   sandbox_resume=(--dangerously-bypass-approvals-and-sandbox)
   echo "codex-run: DANGER mode — full sandbox/approval bypass." >&2
 else
+  roots_json=""
+  for d in "${gitdirs[@]}"; do roots_json+="${roots_json:+,}\"$d\""; done
   sandbox_common=(
     -c sandbox_workspace_write.network_access=true
-    -c "sandbox_workspace_write.writable_roots=[\"$GITDIR\"]"
+    -c "sandbox_workspace_write.writable_roots=[$roots_json]"
   )
   sandbox_fresh=(-s workspace-write "${sandbox_common[@]}")
   # `exec resume` has no -s flag; the equivalent config key is sandbox_mode.
@@ -308,9 +329,13 @@ echo "codex-run: last message written to $OUT" >&2
 # landed: codex's own exit code reflects codex, while the report's Status reflects the
 # task. Masking the former with the latter would turn an auth error into a reported
 # success via the no-Status fallback below.
+# Normalised to 1, not passed through: the codes below (10/20/21) mean specific report
+# statuses, so forwarding a raw codex rc that happens to land in that range would read
+# as DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT for a run that never reported at all.
+# codex-review.sh collapses to 1 for the same reason — the two wrappers must agree.
 if [[ "$rc" -ne 0 ]]; then
   echo "codex-run: codex exited $rc — treating as failure$([[ -s "$OUT" ]] && echo " (partial report kept at $OUT)")." >&2
-  exit "$rc"
+  exit 1
 fi
 
 # --- status exit code (turns the report contract into a machine check) ----------
@@ -320,5 +345,8 @@ case "$status" in
   DONE_WITH_CONCERNS)  exit 10 ;;
   BLOCKED)             exit 20 ;;
   NEEDS_CONTEXT)       exit 21 ;;
-  *) echo "codex-run: warning — no 'Status:' line in report (contract violation)." >&2; exit 0 ;;
+  # A missing Status is a contract violation, never a success. Exiting 0 here would let
+  # a run that died mid-report — or ignored the report contract outright — read as DONE
+  # to any caller branching on the exit code, which is what the skill tells callers to do.
+  *) echo "codex-run: error — no 'Status:' line in report (contract violation); see $OUT." >&2; exit 11 ;;
 esac

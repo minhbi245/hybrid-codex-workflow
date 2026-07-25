@@ -145,8 +145,12 @@ write outside the repo, rerun with `--danger`
 so the canonical flag is pinned).
 
 The wrapper's exit code mirrors the report's `Status:` line:
-`0`=DONE, `10`=DONE_WITH_CONCERNS, `20`=BLOCKED, `21`=NEEDS_CONTEXT
-(`2`=usage, `3`=router guard, `4`=resume budget spent).
+`0`=DONE, `10`=DONE_WITH_CONCERNS, `20`=BLOCKED, `21`=NEEDS_CONTEXT.
+A run that produced no `Status:` line at all exits `11` — a contract violation is
+never reported as success. `1` means Codex itself failed (crash, auth, bad model);
+Codex's own exit code is deliberately not forwarded, so it can never be mistaken
+for one of the status codes above. (`2`=usage, `3`=router guard, `4`=resume budget
+spent.)
 
 ## The hard gates (why this stays cheap)
 
