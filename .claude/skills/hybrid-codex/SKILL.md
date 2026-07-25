@@ -68,12 +68,15 @@ releases with credentials, and the review + land decision (never delegated).
    grants one resume token per fresh run; a second `--resume` exits 4. If Codex
    fails Proof twice, STOP delegating: read its diagnosis, re-spec once, or take
    it over yourself. Never re-fire the same prompt hoping for a different result.
-5. **Shared per-repo state needs care.** Fresh runs pin the exact session, so
-   `--resume` no longer silently follows cwd's latest session. A sibling fresh
-   run in the same repo can still overwrite the recorded state; `--resume`
-   prints the session and original order so the mismatch is visible. Use
-   `-S`/`--session <id>` for parallel worktrees or watchdog recovery; an explicit
-   session deliberately skips the per-repo resume budget.
+5. **One fresh run per repo at a time.** Fresh runs pin the exact session, so
+   `--resume` no longer silently follows cwd's latest session, and `--resume`
+   prints the session and original order it found so a mismatch is visible. The
+   state is still per repo, though: a sibling fresh run in the same directory
+   clears it, after which `--resume` refuses rather than guessing. That fails
+   closed but the sibling also shares the run log, so recovering the first
+   session's id may be impossible — run parallel work in separate worktrees
+   (distinct paths get distinct state) and use `-S`/`--session <id>`, which
+   deliberately skips the per-repo resume budget.
 
 ## The six-field work order (mandatory)
 
@@ -151,6 +154,40 @@ Model, effort, and fast_mode flags match `codex-run.sh`; effort defaults to
 `medium`. Exit codes are 0=no findings, 10=findings, 2=bad usage, and 1=Codex
 failed. It has no router guard because it reviews a frozen bundle, and it never
 replaces Claude's review or land decision.
+
+## Long runs & recovery
+
+Run long orders — those whose Proof is a full build or test suite — in the
+background. Tail the run log whose path the wrapper prints before handoff.
+
+If the process is alive but the log's mtime has not moved for roughly five
+minutes, suspect a stall. The log carries the reasoning stream, so its mtime is
+literally seconds since last output. Read its tail before killing anything: a
+just-started long Proof may produce no output while healthy, and killing it
+costs the run plus the resume that repeats it.
+
+After a kill or timeout, bare `--resume` deliberately refuses: the wrapper drops
+the recorded session before handoff. Recover it with
+`grep -m1 '^session id:' <run log>`, then rerun with `--session <id>`; exit 4
+prints this recipe with the real path.
+
+Two conditions on that recipe, both load-bearing:
+
+- **Confirm the whole tree is dead first** (`pgrep -f 'codex exec'` must come
+  back empty). Killing the wrapper does not kill the `codex exec | tee`
+  children, so resuming too early attaches a second process to a session that is
+  still running — two writers on the same repo, report, and log.
+- **Only for an interrupted *fresh* run.** `--session` skips the resume budget by
+  design, so using it to retry an interrupted *resume* would buy a third attempt
+  past the 1 run + 1 resume contract. An interrupted resume means STOP: re-spec
+  or take the task over yourself.
+
+Do not automate a liveness watchdog until a real hang is observed or unattended
+runs routinely exceed the foreground timeout. `codex exec` hangs cluster on
+stdin never reaching EOF, impossible here because the wrapper feeds a file; an
+mtime killer would murder healthy Proof commands. If ever built, put it in a
+separate script around this one: the wrapper is synchronous and owns the
+exit-code contract.
 
 ## After Codex returns — your job (never delegated)
 

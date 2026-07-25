@@ -17,6 +17,8 @@
 #   exact session instead of `resume --last` (which is filtered only by cwd and would
 #   silently follow any other codex run in this repo). --session/-S overrides the
 #   recorded id for parallel worktrees or watchdog recovery, and skips the budget.
+#   A killed or timed-out run records nothing (the state is dropped before handing off),
+#   so --resume will refuse: recover the id with `grep -m1 '^session id:' <run log>`.
 #
 # Model selection (daily-driver aliases + raw passthrough):
 #   --sol | --luna | --terra    # -> gpt-5.6-{sol,luna,terra}
@@ -170,7 +172,9 @@ if [[ "$RESUME" -eq 1 ]]; then
     SESSION_ID="$(state_get SESSION_ID)"
     if [[ -z "$SESSION_ID" ]]; then
       echo "codex-run: no recorded session for $REPO — nothing to resume." >&2
-      echo "codex-run: pass --session <id> explicitly, or start a fresh run." >&2
+      echo "codex-run: a killed or timed-out run leaves no record. Recover its session with:" >&2
+      echo "codex-run:   grep -m1 '^session id:' \"$RUNLOG\"" >&2
+      echo "codex-run: then rerun with --session <id>, or start a fresh run." >&2
       exit 4
     fi
     # 1 run + 1 resume. Two Proof failures mean the spec is wrong, not the typing:
@@ -247,6 +251,10 @@ fi
 # `set -e`: the session id and the report still have to be harvested, and a crashed
 # run is exactly when a deterministic resume matters most.
 echo "codex-run: model=$MODEL effort=$EFFORT fast_mode=$FAST sandbox=$([[ -n "$DANGER" ]] && echo bypass || echo workspace-write)" >&2
+# Announce the run log BEFORE handing off, not after: tailing it to check on a background
+# run, or recovering a session id from a run that was killed, both need the path while the
+# run is still in flight — which is exactly when a message printed on completion is absent.
+echo "codex-run: run log: $RUNLOG" >&2
 # Truncate the report first: if codex dies before writing one, a leftover report from
 # an earlier run would otherwise be parsed as this run's Status and turn a hard
 # failure into a reported success.
@@ -263,6 +271,13 @@ if [[ "$RESUME" -eq 1 ]]; then
       -o "$OUT" \
       - < "$P" ) 2>&1 | tee "$RUNLOG" || rc=$?
 else
+  # Invalidate the recorded session BEFORE handing off. The state file is written only
+  # after codex returns, so a killed or timed-out run would otherwise leave the PREVIOUS
+  # run's session behind with its budget token intact — and a bare `--resume` would
+  # reattach to the wrong session, which is the exact failure pinning exists to remove.
+  # Dropping it first turns that silent misfire into the exit-4 message below, which
+  # names the recovery.
+  rm -f "$STATE"
   command codex exec \
     "${sandbox_fresh[@]}" \
     -m "$MODEL" \
@@ -287,7 +302,7 @@ else
   fi
 fi
 
-echo "codex-run: last message written to $OUT (run log: $RUNLOG)" >&2
+echo "codex-run: last message written to $OUT" >&2
 
 # A codex-level failure (crash, auth, bad model) is a failure even if a partial report
 # landed: codex's own exit code reflects codex, while the report's Status reflects the
