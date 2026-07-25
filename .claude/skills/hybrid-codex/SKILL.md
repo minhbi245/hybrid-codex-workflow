@@ -9,7 +9,7 @@ description: >-
   bumps, or git landing. Do NOT invoke for pure design, tiny (<20 line) edits,
   or credential/secret tasks — Claude does those directly. Accepts arguments
   that pass through to scripts/codex-run.sh: --sol/--luna/--terra or
-  --model <name>, --effort low|medium|high, --danger.
+  --model <name>, --effort low|medium|high, -S/--session <id>, --danger.
 ---
 
 # /hybrid-codex
@@ -21,7 +21,7 @@ work to Codex without burning tokens on ping-pong.
 ## Invocation & arguments
 
 ```text
-/hybrid-codex [--sol|--luna|--terra] [--model <name>] [--effort low|medium|high] [--danger] <task>
+/hybrid-codex [--sol|--luna|--terra] [--model <name>] [--effort low|medium|high] [-S|--session <id>] [--danger] <task>
 ```
 
 Arguments map 1:1 to `scripts/codex-run.sh` flags — pass them through verbatim.
@@ -32,6 +32,7 @@ Examples of what the user may say and what you run:
 | `/hybrid-codex implement X` | `codex-run.sh 'ORDER…'` (defaults: sol, high) |
 | `/hybrid-codex --luna --effort medium refactor Y` | `codex-run.sh --luna --effort medium -f order.md` |
 | `/hybrid-codex --model gpt-5.5 fix Z` | `codex-run.sh -m gpt-5.5 -f order.md` |
+| `/hybrid-codex --session <id> recover Z` | `codex-run.sh --session <id> -f order.md` (explicit resume; skips the budget) |
 | `/hybrid-codex --danger update system hook` | `codex-run.sh --danger -f order.md` (confirm intent first) |
 
 **When the user gives no model/effort, choose for them** (and say what you chose):
@@ -67,10 +68,12 @@ releases with credentials, and the review + land decision (never delegated).
    grants one resume token per fresh run; a second `--resume` exits 4. If Codex
    fails Proof twice, STOP delegating: read its diagnosis, re-spec once, or take
    it over yourself. Never re-fire the same prompt hoping for a different result.
-5. **One active delegation per repo.** `resume --last` is cwd-filtered: any
-   manual codex use or second delegation in the same repo between run and resume
-   silently resumes the *wrong session* (undetected poisoning, worse than a
-   failure). For parallelism, use git worktrees with `-C`/`-o` overrides.
+5. **Shared per-repo state needs care.** Fresh runs pin the exact session, so
+   `--resume` no longer silently follows cwd's latest session. A sibling fresh
+   run in the same repo can still overwrite the recorded state; `--resume`
+   prints the session and original order so the mismatch is visible. Use
+   `-S`/`--session <id>` for parallel worktrees or watchdog recovery; an explicit
+   session deliberately skips the per-repo resume budget.
 
 ## The six-field work order (mandatory)
 
@@ -134,6 +137,21 @@ Codex commits **locally only**. After your review passes, issue a second,
 explicit land order ("push branch X / open PR") — never bundle implement+land
 in one order, or the push happens before you've seen the diff.
 
+## Codex review first pass
+
+Once the diff is frozen, run `scripts/codex-review.sh` before your own review:
+
+```bash
+scripts/codex-review.sh [--base <branch> | --uncommitted | --commit <sha>]
+```
+
+With no scope, it selects uncommitted work for a dirty tree, the branch against
+its base for a clean tree, or `--commit HEAD` when already on the base branch.
+Model, effort, and fast_mode flags match `codex-run.sh`; effort defaults to
+`medium`. Exit codes are 0=no findings, 10=findings, 2=bad usage, and 1=Codex
+failed. It has no router guard because it reviews a frozen bundle, and it never
+replaces Claude's review or land decision.
+
 ## After Codex returns — your job (never delegated)
 
 1. **Read the diff, not the prose.** Verify against the actual merged surface
@@ -153,6 +171,13 @@ ping-pong trivia. One clean order beats five clarifying rounds.
 
 `scripts/codex-run.sh` runs: `codex exec -s workspace-write` (+ network on,
 repo git dir writable) `-m gpt-5.6-sol -c model_reasoning_effort=high --enable
-fast_mode -C <repo> -o $TMPDIR/codex-last-<repo>.md`. Exit codes mirror the
-report: 0=DONE, 10=DONE_WITH_CONCERNS, 20=BLOCKED, 21=NEEDS_CONTEXT — branch on
-them instead of re-reading prose. See `AGENTS.md` for the Codex-side manual.
+fast_mode -C <repo> -o $TMPDIR/codex-last-<repo>-<pathsum>.md`. It tees the full
+transcript to `$TMPDIR/codex-run-<repo>-<pathsum>.log` (override `CODEX_RUNLOG`) and
+records the captured session plus `RESUME_AVAILABLE` in
+`$TMPDIR/codex-state-<pathsum>`. `<pathsum>` is a checksum of the repo's full path, so
+two checkouts sharing a directory name never share a report, log, or session record.
+The report is truncated before each invocation; if no session id is captured,
+the state is removed and the wrapper warns that `--resume` is unavailable. Exit
+codes mirror the report: 0=DONE, 10=DONE_WITH_CONCERNS, 20=BLOCKED,
+21=NEEDS_CONTEXT — branch on them instead of re-reading prose. See `AGENTS.md`
+for the Codex-side manual.

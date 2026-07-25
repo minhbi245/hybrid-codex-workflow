@@ -48,7 +48,7 @@ command codex exec \
   -c model_reasoning_effort="high" \
   --enable fast_mode \
   -C <repo> \
-  -o $TMPDIR/codex-last-<repo>.md \
+  -o $TMPDIR/codex-last-<repo>-<pathsum>.md \
   - < <work-order.md>
 ```
 
@@ -59,6 +59,11 @@ way. Claude may pass `--danger` for the full bypass
 (`--dangerously-bypass-approvals-and-sandbox` — the flag Peter's skill nicknames
 `--yolo`; in codex-cli 0.145.0 that alias exists but is hidden/undocumented, so
 the canonical flag is pinned) when an order legitimately writes outside the repo.
+
+The wrapper also tees the full transcript to
+`$TMPDIR/codex-run-<repo>-<pathsum>.log` (or `CODEX_RUNLOG`) alongside the `-o` report.
+This changes recovery mechanics, not your job: execute the order, prove it, and
+report.
 
 Claude may tune model/effort per task via wrapper flags:
 - Model: `--sol` | `--luna` | `--terra` (→ `gpt-5.6-{sol,luna,terra}`), or
@@ -125,7 +130,11 @@ do not work around it, and do not spin:
   with the exact path — Claude decides whether to rerun with `--danger`.
   Never work around the sandbox.
 
-## 6. Report contract (end every run with this)
+## 6. Work-order report contract (end every run with this)
+
+This contract applies to work orders run through `scripts/codex-run.sh`.
+`scripts/codex-review.sh` is a separate review command with its own findings
+contract and no `Status:` line.
 
 ```text
 Status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT

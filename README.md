@@ -16,6 +16,7 @@ all git mechanics. Inspired by Peter Steinberger's [`codex-first`](https://githu
 | `.claude/skills/hybrid-codex/SKILL.md` | The `/hybrid-codex` skill — Claude's delegation contract. |
 | `CLAUDE.md` | Activates the hybrid mode as the project default for Claude. |
 | `scripts/codex-run.sh` | Single source of truth for the pinned `codex exec` invocation + anti-loop gate. |
+| `scripts/codex-review.sh` | Codex-backed first pass over a frozen diff. |
 
 ## Requirements
 
@@ -59,6 +60,7 @@ Manual delegation:
 scripts/codex-run.sh 'GOAL: ...  PROOF: run `npm test`  OUTPUT: Status+Proof+Files'
 scripts/codex-run.sh -f work-order.md      # richer six-field order from a file
 scripts/codex-run.sh --resume "address the failing edge case"   # the ONE allowed follow-up
+scripts/codex-run.sh --session <id> "recover this session"       # explicit resume; skips budget
 ```
 
 Model / effort selection (default `--sol --effort high`, fast_mode auto-on):
@@ -72,7 +74,26 @@ scripts/codex-run.sh --sol --no-fast -f order.md          # force fast_mode off
 
 - **Aliases:** `--sol` / `--luna` / `--terra` → `gpt-5.6-{sol,luna,terra}`.
 - **`--effort`** `low|medium|high` (validated; bad value fails before any call).
+- **`-S` / `--session <id>`** resumes that exact session and skips the per-repo
+  resume budget; use it for parallel worktrees or watchdog recovery.
 - **fast_mode guard:** auto-on for `gpt-5.6-*`, auto-off otherwise; `--fast` / `--no-fast` to override.
+
+Review a frozen diff before Claude's review and land decision:
+
+```bash
+scripts/codex-review.sh                       # auto-select scope
+scripts/codex-review.sh --base main
+scripts/codex-review.sh --uncommitted
+scripts/codex-review.sh --commit <sha>
+```
+
+Without a scope, a dirty tree selects uncommitted changes; a clean tree selects
+the branch against its base; the base branch itself selects `--commit HEAD`.
+Model/effort/fast_mode flags match `codex-run.sh`, with effort defaulting to
+`medium`. Findings are counted from Codex's `[P1]`/`[P2]` severity tags. Review
+exit codes: `0`=no findings, `10`=findings present, `2`=bad usage, `1`=Codex
+failed. The review command has no router guard and does not replace Claude's
+review.
 
 ## Install (any project)
 
@@ -93,8 +114,9 @@ curl -fsSL https://raw.githubusercontent.com/minhbi245/hybrid-codex-workflow/mai
   marker blocks, and uninstall strips exactly those blocks (your content stays;
   files we fully created are removed).
 - **Idempotent:** re-running install updates the managed block and the owned
-  files (`scripts/codex-run.sh`, `.claude/skills/hybrid-codex/SKILL.md`) in place.
-- Manual alternative: copy the four files yourself (keep the `.claude/skills/`
+  files (`scripts/codex-run.sh`, `scripts/codex-review.sh`,
+  `.claude/skills/hybrid-codex/SKILL.md`) in place.
+- Manual alternative: copy the five files yourself (keep the `.claude/skills/`
   path) or symlink them.
 
 ## Pinned invocation & sandbox
@@ -108,7 +130,7 @@ codex exec \
   -c model_reasoning_effort="high" \
   --enable fast_mode \
   -C <repo> \
-  -o "$TMPDIR/codex-last-<repo>.md" \
+  -o "$TMPDIR/codex-last-<repo>-<pathsum>.md" \
   - < work-order.md
 ```
 
@@ -130,15 +152,18 @@ The wrapper's exit code mirrors the report's `Status:` line:
 
 - Delegate only spec-able work larger than a trivial edit.
 - **1 run + 1 resume, mechanically enforced** — the wrapper grants one resume
-  token per fresh run; a second `--resume` exits 4. Two Proof failures = spec
-  problem → Claude re-specs or takes over, never blind retries.
+  token in per-repo state on each fresh run; a second `--resume` exits 4. Two
+  Proof failures = spec problem → Claude re-specs or takes over, never blind
+  retries.
 - Ambiguity / design fork / scope creep / sandbox denial → Codex STOPs and
   reports; Claude decides.
 - Codex commits **locally only** — pushing/landing is a separate order issued
   after Claude reviews the diff.
-- One active delegation per repo (`resume --last` is cwd-filtered; parallel
-  work goes in git worktrees via `-C`).
-- `codex-run.sh` refuses if the session is behind a local proxy (anti self-delegation).
+- Fresh runs pin their session instead of using cwd-filtered `resume --last`.
+  A sibling fresh run can overwrite the shared per-repo state, but `--resume`
+  prints the recorded session and order; use `--session <id>` to override it.
+- `codex-run.sh` refuses local proxy hosts across `127.0.0.0/8`, any
+  `*.localhost`, and bracketed or bare IPv6 loopback (anti self-delegation).
 
 ## License
 
